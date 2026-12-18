@@ -41,21 +41,20 @@ The [EKS module][eks-module] deploys an **EKS** cluster.
 The [VPC module][vpc-module] setups all the necessary networking infrastructure.
 The [VPN module][vpn-module] setups one or more bastion hosts with an OpenVPN server.
 
-The bastion host includes an OpenVPN instance easily manageable by using [furyagent][furyagent] to provide access to the cluster.
+The bastion host includes an OpenVPN instance easily manageable by using [furyctl][furyctl] to provide access to the cluster.
 
-> 🕵🏻‍♂️ [Furyagent][furyagent] is a tool developed by SIGHUP to manage OpenVPN and SSH user access to the bastion host.
+> [furyctl][furyctl] is the cluster lifecycle manager and is used to manage OpenVPN and SSH user access to the bastion host.
 
 ## Usage
 
 > ⚠️ **WARNING**:
-> if you are upgrading from v1.9.x to v1.10.0, please read [the upgrade guide](docs/upgrades/v1.9-to-v1.10.0.md) first.
+> if you are upgrading from v3.x to v4.0.0, please read [the upgrade guide](docs/upgrades/v3.x-to-v4.0.0.md) first.
 
 ### Requirements
 
 - **AWS Access Credentials** of an AWS Account with the following [IAM permissions](https://github.com/terraform-aws-modules/terraform-aws-eks/blob/master/docs/iam-permissions.md).
 - **OpenTofu** `>=1.10.0` or **Terraform** `>=1.3.0` .
-- `ssh` or **OpenVPN Client** - [Tunnelblick][tunnelblick] (on macOS) or [OpenVPN Connect][openvpn-connect] (for other OS) are recommended.
-- `curl` to download the binary from GitHub or set the variable `vpn_furyagent_path` in the [VPN module][vpn-module] to use a local furyagent binary.
+- `ssh` or **OpenVPN Client** `>= 2.4` - [Tunnelblick][tunnelblick] (on macOS) or [OpenVPN Connect][openvpn-connect] (for other OS) are recommended.
 
 ### Create EKS Cluster
 
@@ -65,7 +64,7 @@ To create the cluster via the installers:
 
 2. (optional) Use the [VPN module][vpn-module] to deploy the openvpn bastion host
 
-3. (optional) Configure access to the OpenVPN instance of the bastion host via [furyagent][furyagent]
+3. (optional) Create the OpenVPN profiles with [furyctl][furyctl] (`furyctl create vpn-client <name>`)
 
 4. (optional) Connect to the OpenVPN instance
 
@@ -98,7 +97,7 @@ Please refer to each module documentation and the [examples](examples/) folder f
 [eks-module]: https://github.com/sighupio/installer-eks/tree/master/modules/eks
 [skd-docs]: https://docs.kubernetesfury.com/docs/distribution/
 
-[furyagent]: https://github.com/sighupio/furyagent
+[furyctl]: https://github.com/sighupio/furyctl
 [tunnelblick]: https://tunnelblick.net/downloads.html
 [openvpn-connect]: https://openvpn.net/vpn-client/
 

@@ -24,9 +24,8 @@ cp main.auto.tfvars.dist main.auto.tfvars
 tofu init
 tofu apply
 
-# Create a OpenVPN client certificate using furyagent
-furyagent configure openvpn-client --config=./secrets/furyagent.yml --client-name test > /tmp/fury-example-test.ovpn
-# TASK: import the generated /tmp/fury-example-test.ovpn in the openvpn client of your choice and turn it on.
+# The VPN module needs furyctl, which creates the VPN PKI and the client profiles (furyctl create vpn-client test).
+# TASK: import the generated test.ovpn in the openvpn client of your choice (OpenVPN >= 2.4) and turn it on.
 
 # Create a kubernetes cluster. Pick eks-private if you plan to spin a private cluster, or eks-public otherwise.
 cd ../eks-private
