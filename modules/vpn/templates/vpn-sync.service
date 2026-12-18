@@ -1,0 +1,14 @@
+[Unit]
+Description=Sync the OpenVPN server files and the SSH keys from the VPN bucket
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-sync
+# Hardening that leaves the service able to write the OpenVPN files and authorized_keys, to restart
+# OpenVPN and to run the aws CLI, which is a snap and so needs AppArmor transitions and cgroups.
+UMask=0077
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
