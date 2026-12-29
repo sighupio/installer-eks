@@ -29,7 +29,7 @@ This release removes furyagent from the `vpn` module. furyctl now creates the PK
 - The VPN instances use the Ubuntu 24.04 AMI published by Canonical (owner `099720109477`).
 - OpenVPN clients must be version 2.4 or later.
 - The upgrade gives the VPN instances new private IPs. If your `eks` module lets only the VPN instances reach the private API, as in `examples/eks-private`, follow the [upgrade guide](../upgrades/v3.x-to-v4.0.0.md#private-api-reachable-only-from-the-vpn-instances) before you upgrade, or you lose access to the API.
-- Creating and revoking VPN clients needs furyctl and the AWS credentials of the person who runs it, because the furyagent IAM user and its keys are removed.
+- Creating and revoking VPN clients needs furyctl and the AWS credentials of the person who runs it, because the furyagent IAM user and its keys are removed. For a cluster made without SD, use furyctl 0.37.0 or later with `--bucket` and `--region`, see the [upgrade guide](../upgrades/v3.x-to-v4.0.0.md#vpn-clients-of-a-cluster-without-sd).
 
 ## Upgrade procedure
 

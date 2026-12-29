@@ -64,7 +64,7 @@ To create the cluster via the installers:
 
 2. (optional) Use the [VPN module][vpn-module] to deploy the openvpn bastion host
 
-3. (optional) Create the OpenVPN profiles with [furyctl][furyctl] (`furyctl create vpn-client <name>`)
+3. (optional) Create the OpenVPN profiles with [furyctl][furyctl] 0.37.0 or later, `furyctl create vpn-client <name> --bucket <vpn_bucket_name> --region <region> --server <vpn_ip>`, with the outputs of the VPN module and the region of the cluster. The first profile also creates the PKI, and the VPN works within 5 minutes
 
 4. (optional) Connect to the OpenVPN instance
 

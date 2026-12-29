@@ -24,7 +24,10 @@ cp main.auto.tfvars.dist main.auto.tfvars
 tofu init
 tofu apply
 
-# The VPN module needs furyctl, which creates the VPN PKI and the client profiles (furyctl create vpn-client test).
+# Create a VPN profile with furyctl 0.37.0 or later and AWS CLI 2.17.34 or later. The first profile also creates the
+# VPN PKI, and the VPN instances install it within 5 minutes. Set the region to the one of the provider in main.tf.
+furyctl create vpn-client test --bucket "$(tofu output -raw vpn_bucket_name)" --region eu-west-1 \
+  --server "$(tofu output -json vpn_ip | jq -r '.[0]')"
 # TASK: import the generated test.ovpn in the openvpn client of your choice (OpenVPN >= 2.4) and turn it on.
 
 # Create a kubernetes cluster. Pick eks-private if you plan to spin a private cluster, or eks-public otherwise.
