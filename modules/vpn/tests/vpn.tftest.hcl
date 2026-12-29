@@ -74,7 +74,7 @@ run "bastion" {
   }
 
   assert {
-    condition     = strcontains(local.vpntemplate_vars.vpn_sync_script, "aws s3api get-object") && !strcontains(aws_instance.vpn[0].user_data, "furyagent")
+    condition     = strcontains(local.vpntemplate_vars.vpn_sync_script, "s3api get-object") && !strcontains(aws_instance.vpn[0].user_data, "furyagent")
     error_message = "cloud-init must install vpn-sync and must not reference furyagent."
   }
 
@@ -89,8 +89,13 @@ run "bastion" {
   }
 
   assert {
-    condition     = tolist(data.aws_ami.ubuntu2404.owners) == tolist(["099720109477"]) && anytrue([for f in data.aws_ami.ubuntu2404.filter : f.name == "name" && contains(f.values, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*")])
-    error_message = "The AMI must be Canonical's Ubuntu 24.04."
+    condition     = tolist(data.aws_ami.ubuntu2404.owners) == tolist(["099720109477"]) && anytrue([for f in data.aws_ami.ubuntu2404.filter : f.name == "name" && contains(f.values, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20261218")])
+    error_message = "The AMI must be a pinned build of Canonical's Ubuntu 24.04."
+  }
+
+  assert {
+    condition     = data.aws_ami.ubuntu2404.include_deprecated == true
+    error_message = "The pinned build must still be found after Canonical deprecates it."
   }
 }
 

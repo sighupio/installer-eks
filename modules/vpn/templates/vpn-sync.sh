@@ -26,10 +26,15 @@ PKI_DIR="${VPN_SYNC_PKI_DIR:-/etc/openvpn/pki}"
 HOME_ROOT="${VPN_SYNC_HOME_ROOT:-/home}"
 GITHUB_URL="${VPN_SYNC_GITHUB_URL:-https://github.com}"
 CHOWN="${VPN_SYNC_CHOWN:-chown}"
+AWS_CLI="${VPN_SYNC_AWS_CLI:-aws}"
+SNAP="${VPN_SYNC_SNAP:-snap}"
 OPENVPN_UNIT="openvpn@server"
 
 # Files that need an OpenVPN restart when they change. The CRL is read again at every new connection.
 RESTART_FILES="ca.crt server.crt server.key ta.key"
+# Written before one of those files is installed and removed after OpenVPN restarted, so a run that stops
+# in between leaves the restart to the next run.
+RESTART_MARKER="$PKI_DIR/.restart-needed"
 PKI_FILES="$RESTART_FILES ca.crl"
 
 log() {
@@ -39,7 +44,7 @@ log() {
 # fetch <key> <file>: downloads an object of the bucket. Fails on any error, missing object included
 # (with only s3:GetObject, S3 answers AccessDenied for a missing object, not NotFound).
 fetch() {
-  aws s3api get-object --bucket "$BUCKET" --key "$1" --region "$REGION" "$2" >/dev/null
+  "$AWS_CLI" s3api get-object --bucket "$BUCKET" --key "$1" --region "$REGION" "$2" >/dev/null
 }
 
 file_mode() {
@@ -62,7 +67,7 @@ install_file() {
 # except on the first boot of a new cluster, when furyctl may not have created the PKI yet, and while a
 # renewal of the server certificate is halfway.
 sync_pki() {
-  local tmp f restart=no changed="" installed=no
+  local tmp f changed="" installed=no
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2064 # tmp is local, so it is expanded now.
   trap "rm -rf '$tmp'" RETURN
@@ -84,11 +89,18 @@ sync_pki() {
     fi
   done
 
-  # furyctl writes the server key first and its certificate second, so a run between the two sees a
-  # pair that does not match. Then nothing is installed and the next run gets the complete pair.
+  # furyctl writes the server key first and its certificate second, so a run between the two, or after a
+  # renewal that stopped there, sees a pair that does not match. Then the installed pair stays and the
+  # other files are still checked and installed, so that a revocation is never held back by the pair.
   if [ "$(openssl x509 -noout -pubkey -in "$tmp/server.crt" 2>/dev/null)" != "$(openssl pkey -pubout -in "$tmp/server.key" 2>/dev/null)" ]; then
-    log "server.crt and server.key do not match (renewal in progress?), nothing installed"
-    return 0
+    if [ "$installed" = no ]; then
+      log "server.crt and server.key do not match (renewal in progress?), nothing installed"
+      return 0
+    fi
+
+    log "server.crt and server.key do not match (renewal in progress?), the installed pair stays"
+    cp "$PKI_DIR/server.crt" "$tmp/server.crt"
+    cp "$PKI_DIR/server.key" "$tmp/server.key"
   fi
 
   if ! openssl verify -CAfile "$tmp/ca.crt" "$tmp/server.crt" >/dev/null 2>&1; then
@@ -108,12 +120,12 @@ sync_pki() {
 
   for f in $PKI_FILES; do
     if ! cmp -s "$tmp/$f" "$PKI_DIR/$f"; then
+      case " $RESTART_FILES " in
+        *" $f "*) touch "$RESTART_MARKER" ;;
+      esac
+
       install_file "$tmp/$f" "$PKI_DIR/$f" "$(file_mode "$f")"
       changed="$changed $f"
-
-      case " $RESTART_FILES " in
-        *" $f "*) restart=yes ;;
-      esac
     fi
   done
 
@@ -121,10 +133,11 @@ sync_pki() {
     log "updated:$changed"
   fi
 
-  if [ "$restart" = yes ] || ! systemctl is-active --quiet "$OPENVPN_UNIT"; then
+  if [ -f "$RESTART_MARKER" ] || ! systemctl is-active --quiet "$OPENVPN_UNIT"; then
     log "restarting $OPENVPN_UNIT"
     systemctl enable --quiet "$OPENVPN_UNIT" || true
     systemctl restart "$OPENVPN_UNIT"
+    rm -f "$RESTART_MARKER"
   fi
 }
 
@@ -213,6 +226,17 @@ case "${1:-}" in
     exit 0
     ;;
 esac
+
+# cloud-init installs the aws CLI only once, at the first boot. When that failed, for example because the
+# snap store could not be reached, every run tries again, so the VPN instance recovers on its own.
+if ! command -v "$AWS_CLI" >/dev/null 2>&1; then
+  log "the aws CLI is missing, installing it"
+
+  if ! "$SNAP" install aws-cli --classic; then
+    log "the aws CLI could not be installed, nothing synced"
+    exit 1
+  fi
+fi
 
 rc=0
 bash "$0" pki || rc=1

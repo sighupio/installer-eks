@@ -82,9 +82,21 @@ cat >"$WORK/bin/systemctl" <<'EOF'
 echo "$*" >>"$FAKE_SYSTEMCTL_LOG"
 case "$1" in
   is-active) [ -f "$FAKE_ACTIVE" ] ;;
-  restart) touch "$FAKE_ACTIVE" ;;
+  restart) [ -z "${FAKE_RESTART_FAIL:-}" ] || exit 1; touch "$FAKE_ACTIVE" ;;
   *) exit 0 ;;
 esac
+EOF
+
+# snap installs the fake aws CLI under the name in VPN_SYNC_AWS_CLI, or fails when FAKE_SNAP_FAIL is set,
+# as when the snap store cannot be reached.
+cat >"$WORK/bin/snap" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_SNAP_LOG"
+if [ -n "${FAKE_SNAP_FAIL:-}" ]; then
+  echo "error: unable to contact snap store" >&2
+  exit 1
+fi
+/bin/cp "$(dirname "$0")/aws" "$(dirname "$0")/$VPN_SYNC_AWS_CLI"
 EOF
 
 # cp fails on the files whose name contains FAKE_CP_FAIL, as with a full disk.
@@ -254,6 +266,17 @@ cp "$WORK/pki/server2.key" "$FAKE_BUCKET/pki/vpn/server.key"
 run_sync
 check "a new key with the old cert (renewal halfway) keeps the old pair" cmp -s "$VPN_SYNC_PKI_DIR/server.key" "$WORK/pki/server1.key"
 check "a new key with the old cert does not restart OpenVPN" [ "$(restarts)" = 2 ]
+check "a new key with the old cert exits 0" [ "$RC" = 0 ]
+cp "$WORK/pki/crl1.pem" "$FAKE_BUCKET/pki/vpn/ca.crl"
+run_sync
+check "a CRL changed while the pair does not match is installed" cmp -s "$VPN_SYNC_PKI_DIR/ca.crl" "$WORK/pki/crl1.pem"
+check "a CRL changed while the pair does not match keeps the old pair" cmp -s "$VPN_SYNC_PKI_DIR/server.key" "$WORK/pki/server1.key"
+check "a CRL changed while the pair does not match does not restart OpenVPN" [ "$(restarts)" = 2 ]
+cp "$WORK/pki/crl-garbage.pem" "$FAKE_BUCKET/pki/vpn/ca.crl"
+run_sync
+check "a bad CRL while the pair does not match is refused with exit 1" [ "$RC" = 1 ]
+check "a bad CRL while the pair does not match leaves the last valid CRL" cmp -s "$VPN_SYNC_PKI_DIR/ca.crl" "$WORK/pki/crl1.pem"
+cp "$WORK/pki/crl2.pem" "$FAKE_BUCKET/pki/vpn/ca.crl"
 cp "$WORK/pki/server2.crt" "$FAKE_BUCKET/pki/vpn/server.crt"
 run_sync
 check "a complete new pair is installed" cmp -s "$VPN_SYNC_PKI_DIR/server.crt" "$WORK/pki/server2.crt"
@@ -326,6 +349,64 @@ echo "previous" >"$VPN_SYNC_HOME_ROOT/sighup/.ssh/authorized_keys"
 run_sync
 check "exit 0" [ "$RC" = 0 ]
 check "authorized_keys emptied, as in v3" [ ! -s "$VPN_SYNC_HOME_ROOT/sighup/.ssh/authorized_keys" ]
+
+echo "# pair that does not match on the first boot"
+setup firstmismatch
+bucket_pki
+cp "$WORK/pki/server2.key" "$FAKE_BUCKET/pki/vpn/server.key"
+bucket_users
+run_sync
+check "exit 0" [ "$RC" = 0 ]
+check "nothing installed" [ ! -e "$VPN_SYNC_PKI_DIR/ca.crt" ]
+check "OpenVPN not started" [ "$(restarts)" = 0 ]
+
+echo "# aws CLI missing, as when its installation at the first boot failed"
+setup noawscli
+bucket_pki
+bucket_users alice
+cp "$WORK/pki/alice.pub" "$FAKE_GITHUB/alice.keys"
+export FAKE_SNAP_LOG="$CASE/snap.log" VPN_SYNC_AWS_CLI=aws-from-snap FAKE_SNAP_FAIL=yes
+run_sync
+check "exit 1 when the aws CLI cannot be installed" [ "$RC" = 1 ]
+check "the failed installation is logged" grep -q "the aws CLI could not be installed" "$CASE/out.log"
+check "nothing installed" [ ! -e "$VPN_SYNC_PKI_DIR/ca.crt" ]
+check "OpenVPN not started" [ "$(restarts)" = 0 ]
+unset FAKE_SNAP_FAIL
+run_sync
+check "the next run installs the aws CLI with snap" grep -q "^install aws-cli --classic$" "$FAKE_SNAP_LOG"
+check "the next run exits 0" [ "$RC" = 0 ]
+check "the next run installs the PKI" cmp -s "$VPN_SYNC_PKI_DIR/server.crt" "$WORK/pki/server1.crt"
+check "the next run starts OpenVPN" [ "$(restarts)" = 1 ]
+check "the next run syncs authorized_keys" grep -q " alice$" "$VPN_SYNC_HOME_ROOT/sighup/.ssh/authorized_keys"
+run_sync
+check "snap is not run again once the aws CLI is there" [ "$(grep -c . "$FAKE_SNAP_LOG")" = 2 ]
+unset FAKE_SNAP_LOG VPN_SYNC_AWS_CLI
+
+echo "# run stopped after a file that needs a restart, before the restart"
+setup lostrestart
+bucket_pki
+bucket_users
+run_sync
+cp "$WORK/pki/server2.key" "$FAKE_BUCKET/pki/vpn/server.key"
+cp "$WORK/pki/server2.crt" "$FAKE_BUCKET/pki/vpn/server.crt"
+cp "$WORK/pki/crl2.pem" "$FAKE_BUCKET/pki/vpn/ca.crl"
+FAKE_CP_FAIL=.ca.crl.new run_sync
+check "the run that stops exits 1" [ "$RC" = 1 ]
+check "the run that stops has installed the new pair" cmp -s "$VPN_SYNC_PKI_DIR/server.crt" "$WORK/pki/server2.crt"
+check "the run that stops leaves the restart marker" [ -f "$VPN_SYNC_PKI_DIR/.restart-needed" ]
+run_sync
+check "the next run restarts OpenVPN" [ "$(restarts)" = 2 ]
+check "the next run removes the marker" [ ! -e "$VPN_SYNC_PKI_DIR/.restart-needed" ]
+run_sync
+check "a run after the restart does not restart again" [ "$(restarts)" = 2 ]
+cp "$WORK/pki/server1.key" "$FAKE_BUCKET/pki/vpn/server.key"
+cp "$WORK/pki/server1.crt" "$FAKE_BUCKET/pki/vpn/server.crt"
+FAKE_RESTART_FAIL=yes run_sync
+check "a failed restart exits 1" [ "$RC" = 1 ]
+check "a failed restart keeps the marker" [ -f "$VPN_SYNC_PKI_DIR/.restart-needed" ]
+run_sync
+check "the run after a failed restart restarts OpenVPN" [ "$(restarts)" = 4 ]
+check "the run after a failed restart removes the marker" [ ! -e "$VPN_SYNC_PKI_DIR/.restart-needed" ]
 
 echo
 echo "$PASSES passed, $FAILS failed"
