@@ -40,18 +40,38 @@
 | vpn\_port | OpenVPN Server listening port | `1194` | no |
 | vpn\_routes | VPN routes | `null` | no |
 | vpn\_ssh\_users | GitHub users id to sync public rsa keys. Example jnardiello | `[]` | no |
+| vpn\_bucket\_name\_prefix | Bucket name prefix for VPN configuration files | `""` | no |
+| vpn\_iam\_user\_name\_override | Override the name of the IAM role and instance profile of the VPN instances, if not set it will use the cluster name | `""` | no |
 | vpn\_subnetwork\_cidr | CIDR used to assign VPN clients IP addresses, should be different from the network\_cidr | n/a | yes |
 
 ## Outputs
 
 | Name | Description |
 |------|-------------|
-| aws\_iam\_policy\_arn | n/a |
-| aws\_iam\_user\_arn | n/a |
-| furyagent | furyagent.yml used by the VPN instance and ready to use to create a VPN profile |
+| vpn\_bucket\_name | Bucket that holds the VPN PKI and the SSH users, read by furyctl and by the bastions |
+| vpn\_iam\_role\_arn | IAM role of the VPN instances |
 | vpn\_instances\_private\_ips | n/a |
 | vpn\_instances\_private\_ips\_as\_cidrs | n/a |
 | vpn\_ip | VPN instance IP |
+
+## How it works
+
+> [!IMPORTANT]
+> The module does not create the PKI. With SD `furyctl apply` creates it in the bucket. For a cluster made with these modules without SD, where furyctl only manages the VPN and its certificates, the first VPN profile made with furyctl 0.37.0 or later creates it, see below.
+
+The bastions run OpenVPN. Their server files (CA certificate, CRL, server certificate and key, tls-auth key) live in the bucket, under `pki/vpn/`; `ssh/ssh-users.yml` lists the GitHub users whose public keys can log in as `vpn_operator_name`.
+
+- furyctl creates the PKI in the bucket and manages the client profiles with `furyctl create vpn-client <name>`, `furyctl delete vpn-client <name>`, `furyctl get vpn-clients` and `furyctl renew vpn-server-certificate`.
+- For a cluster made without SD, give the same commands `--bucket` with the `vpn_bucket_name` output and `--region` with the region of the cluster, for example `furyctl create vpn-client <name> --bucket <vpn_bucket_name> --region <region> --server <vpn_ip>`. `create vpn-client` also needs `--server` with the `vpn_ip` of each instance and AWS CLI 2.17.34 or later. This needs furyctl 0.37.0 or later. On a new cluster the first profile creates the PKI, and the bastions install it within 5 minutes, so the first connection can wait that long.
+- On each bastion, `vpn-sync` (a systemd timer, at boot and every 5 minutes) installs the server files and rebuilds the operator's `authorized_keys`. It uses the instance profile, which can read only those files and never the CA key nor the client keys.
+- The bucket blocks public access and accepts only TLS requests. The instances require IMDSv2 and have an encrypted root disk.
+
+## Tests
+
+```bash
+./tests/vpn-sync-test.sh                       # vpn-sync with fake aws, curl and systemctl
+tofu init -backend=false && tofu test          # plan-time checks with a mocked AWS provider
+```
 
 ## Usage
 

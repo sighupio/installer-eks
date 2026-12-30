@@ -1,18 +1,50 @@
 #cloud-config
+users:
+  - default
+  - name: ${operator_name}
+    shell: /bin/bash
+    lock_passwd: true
+
 write_files:
-  - owner: root:root
-    path: /etc/cron.d/furyagent_ssh_users
+  - path: /etc/sudoers.d/99_${operator_name}
+    owner: root:root
+    permissions: "0440"
     content: |
-      */5 * * * * root /usr/local/bin/furyagent configure ssh-keys --config=/var/lib/SIGHUP/furyagent.yml --overwrite=true
+      ${operator_name} ALL=(ALL) NOPASSWD:ALL
 
-  - owner: root:root
-    path: /etc/cron.d/furyagent_openvpn
+  - path: /etc/vpn-sync.env
+    owner: root:root
+    permissions: "0644"
     content: |
-      */5 * * * * root /usr/local/bin/furyagent configure openvpn --config=/var/lib/SIGHUP/furyagent.yml --overwrite=true
+      BUCKET=${bucket}
+      REGION=${region}
+      OPERATOR=${operator_name}
 
-  - path: /var/lib/SIGHUP/furyagent.yml
+  - path: /usr/local/sbin/vpn-sync
+    owner: root:root
+    permissions: "0755"
     content: |
-      ${furyagent}
+      ${indent(6, vpn_sync_script)}
+
+  - path: /etc/systemd/system/vpn-sync.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      ${indent(6, vpn_sync_service)}
+
+  - path: /etc/systemd/system/vpn-sync.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      ${indent(6, vpn_sync_timer)}
+
+  # IP forwarding is what makes the bastion a VPN gateway. It is set explicitly because the sed in
+  # runcmd relies on a commented line that newer Ubuntu releases may not ship.
+  - path: /etc/sysctl.d/90-vpn.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      net.ipv4.ip_forward=1
 
   - path: /etc/openvpn/server.conf
     content: |
@@ -45,16 +77,11 @@ write_files:
       tls-server
       tls-auth /etc/openvpn/pki/ta.key 0
 runcmd:
-  - wget https://github.com/sighupio/furyagent/releases/download/${furyagent_version}/furyagent-linux-amd64
-  - chmod +x furyagent-linux-amd64
-  - mv furyagent-linux-amd64 /usr/local/bin/furyagent
-  - mkdir -p /var/lib/SIGHUP/tmp
   - mkdir -p /etc/openvpn/pki
-  - furyagent configure ssh-keys --config=/var/lib/SIGHUP/furyagent.yml --overwrite=true
-  - furyagent configure openvpn --config=/var/lib/SIGHUP/furyagent.yml --overwrite=true
   - openssl genpkey -genparam -algorithm DH -out /etc/openvpn/pki/dhp${openvpn_dhparam_bits}.pem -pkeyopt dh_paramgen_prime_len:${openvpn_dhparam_bits}
   - DEBIAN_FRONTEND=noninteractive apt-get update
   - DEBIAN_FRONTEND=noninteractive apt-get install -yqq openvpn iptables-persistent
+  - snap install aws-cli --classic
   - modprobe iptable_nat
   - echo "net.bridge.bridge-nf-call-iptables=1" >> /etc/sysctl.conf
   - sed -i 's/^#net.ipv4.ip_forward=1/net.ipv4.ip_forward=1/' /etc/sysctl.d/99-sysctl.conf
@@ -63,4 +90,6 @@ runcmd:
   - iptables -t nat -A POSTROUTING -o $${NIC} -j MASQUERADE
   - netfilter-persistent save
   - systemctl daemon-reload
-  - systemctl restart openvpn
+  # The first run installs the OpenVPN files from the bucket and starts openvpn@server.
+  - systemctl enable --now vpn-sync.timer
+  - systemctl start vpn-sync.service
